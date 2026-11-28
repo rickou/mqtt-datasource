@@ -158,15 +158,19 @@ func (c *client) Subscribe(reqPath string, logger log.Logger) (*Topic, error) {
 
 	logger.Debug("Subscribing to MQTT topic", "topic", topic)
 
+	// Store the topic (keyed by reqPath, which includes the streaming key) BEFORE
+	// subscribing: the broker sends retained messages right after SUBACK, and
+	// AddMessage drops messages for topics that are not stored yet.
+	c.topics.Map.Store(reqPath, t)
+
 	if token := c.client.Subscribe(topic, 0, func(_ paho.Client, m paho.Message) {
 		// by wrapping HandleMessage we can directly get the correct topicPath for the incoming topic
 		// and don't need to regex it against + and #.
 		c.HandleMessage(topicPath, []byte(m.Payload()))
 	}); token.Wait() && token.Error() != nil {
+		c.topics.Delete(reqPath)
 		return nil, backend.DownstreamErrorf("error subscribing to MQTT topic %s: %s", topic, token.Error())
 	}
-	// Store the topic using reqPath as the key (which includes streaming key)
-	c.topics.Map.Store(reqPath, t)
 	return t, nil
 }
 

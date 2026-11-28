@@ -48,7 +48,8 @@ func TestTopic_Key(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
+	for i := range tests {
+		tt := &tests[i] // Topic holds a mutex and must not be copied
 		t.Run(tt.name, func(t *testing.T) {
 			got := tt.topic.Key()
 			if got != tt.expectedKey {
@@ -60,19 +61,13 @@ func TestTopic_Key(t *testing.T) {
 
 func TestTopic_KeyUniqueness(t *testing.T) {
 	// Test that different streaming keys produce different keys
-	baseTopic := Topic{
-		Path:     "sensor/temp",
-		Interval: 1 * time.Second,
+	newTopic := func(streamingKey string) *Topic {
+		return &Topic{Path: "sensor/temp", Interval: 1 * time.Second, StreamingKey: streamingKey}
 	}
 
-	topic1 := baseTopic
-	topic1.StreamingKey = "user1/hash123/org456"
-
-	topic2 := baseTopic
-	topic2.StreamingKey = "user2/hash456/org456"
-
-	topic3 := baseTopic
-	topic3.StreamingKey = "user1/hash123/org789"
+	topic1 := newTopic("user1/hash123/org456")
+	topic2 := newTopic("user2/hash456/org456")
+	topic3 := newTopic("user1/hash123/org789")
 
 	key1 := topic1.Key()
 	key2 := topic2.Key()

@@ -8,8 +8,6 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"github.com/grafana/grafana-plugin-sdk-go/data"
-
-	"github.com/grafana/mqtt-datasource/pkg/mqtt"
 )
 
 func (ds *MQTTDatasource) RunStream(ctx context.Context, req *backend.RunStreamRequest, sender *backend.StreamSender) error {
@@ -53,12 +51,11 @@ func (ds *MQTTDatasource) RunStream(ctx context.Context, req *backend.RunStreamR
 				logger.Debug("topic not found", "path", req.Path, "topicKey", topicKey)
 				break
 			}
-			frame, err := topic.ToDataFrame(logger)
+			frame, err := topic.FrameOf(topic.Drain(), logger)
 			if err != nil {
 				logger.Error("failed to convert topic to data frame", "path", req.Path, "error", backend.DownstreamError(err))
 				break
 			}
-			topic.Messages = []mqtt.Message{}
 			if err := sender.SendFrame(frame, data.IncludeAll); err != nil {
 				logger.Error("failed to send data frame", "path", req.Path, "error", backend.DownstreamError(err))
 			}
@@ -85,9 +82,26 @@ func (ds *MQTTDatasource) SubscribeStream(ctx context.Context, req *backend.Subs
 		}, backend.DownstreamErrorf("invalid orgId supplied in request")
 	}
 
-	return &backend.SubscribeStreamResponse{
+	resp := &backend.SubscribeStreamResponse{
 		Status: backend.SubscribeStreamStatusOK,
-	}, nil
+	}
+
+	// A viewer joining a stream that is already running gets no new MQTT
+	// subscription, hence no retained message: send it the last known value.
+	if ds.Client != nil {
+		logger := log.DefaultLogger.FromContext(ctx)
+		if topic, ok := ds.Client.GetTopic(strings.TrimPrefix(req.Path, ds.channelPrefix+"/")); ok {
+			frame, err := topic.LastFrame(logger)
+			if err == nil && frame != nil {
+				resp.InitialData, err = backend.NewInitialFrame(frame, data.IncludeAll)
+			}
+			if err != nil {
+				logger.Warn("failed to build initial frame", "path", req.Path, "error", err)
+			}
+		}
+	}
+
+	return resp, nil
 }
 
 func (ds *MQTTDatasource) PublishStream(_ context.Context, _ *backend.PublishStreamRequest) (*backend.PublishStreamResponse, error) {

@@ -23,6 +23,9 @@ type Topic struct {
 	Interval     time.Duration
 	Messages     []Message
 	framer       *framer
+
+	mu   sync.Mutex // protects Messages and last
+	last *Message   // most recent message, replayed to new subscribers
 }
 
 // Key returns the key for the topic.
@@ -38,6 +41,42 @@ func (t *Topic) ToDataFrame(logger log.Logger) (*data.Frame, error) {
 		t.framer = newFramer()
 	}
 	return t.framer.toFrame(t.Messages, logger)
+}
+
+func (t *Topic) add(message Message) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.Messages = append(t.Messages, message)
+	t.last = &message
+}
+
+// Drain returns the pending messages and clears them.
+func (t *Topic) Drain() []Message {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	messages := t.Messages
+	t.Messages = []Message{}
+	return messages
+}
+
+// FrameOf converts messages to a data frame using the topic's stream framer.
+func (t *Topic) FrameOf(messages []Message, logger log.Logger) (*data.Frame, error) {
+	if t.framer == nil {
+		t.framer = newFramer()
+	}
+	return t.framer.toFrame(messages, logger)
+}
+
+// LastFrame returns a frame holding the most recent message, or nil if none was received.
+// It uses its own framer so it never touches the state of the running stream.
+func (t *Topic) LastFrame(logger log.Logger) (*data.Frame, error) {
+	t.mu.Lock()
+	last := t.last
+	t.mu.Unlock()
+	if last == nil {
+		return nil, nil
+	}
+	return newFramer().toFrame([]Message{*last}, logger)
 }
 
 // TopicMap is a thread-safe map of topics
@@ -64,8 +103,7 @@ func (tm *TopicMap) AddMessage(path string, message Message) {
 			return false
 		}
 		if topic.Path == path {
-			topic.Messages = append(topic.Messages, message)
-			tm.Store(topic)
+			topic.add(message)
 		}
 		return true
 	})
